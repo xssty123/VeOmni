@@ -329,7 +329,10 @@ class TqdmCallback(Callback):
     def on_step_end(self, state: TrainerState, **kwargs) -> None:
         display_metrics = dict(self.trainer.step_train_metrics)
         env_metrics = getattr(self.trainer, "step_env_metrics", None) or {}
+        has_mfu = "mfu" in env_metrics
         for key in ("mfu(%)", "tflops_per_gpu", "flops_achieved(T)", "step_time(s)"):
+            if key == "mfu(%)" and has_mfu:
+                continue
             prefixed_key = f"training/{key}"
             if key in display_metrics or prefixed_key in display_metrics:
                 continue
@@ -337,6 +340,23 @@ class TqdmCallback(Callback):
                 display_metrics[key] = env_metrics[prefixed_key]
             elif key in env_metrics:
                 display_metrics[key] = env_metrics[key]
-        postfix = ", ".join(f"{k.split('/', 1)[-1]}: {v:.2f}" for k, v in display_metrics.items())
-        self.data_loader_tqdm.set_postfix_str(postfix, refresh=False)
+        fields = [f"{key.split('/', 1)[-1]}: {value:.2f}" for key, value in display_metrics.items()]
+        if has_mfu:
+            peak = env_metrics.get("flops_promised(T)", float("inf"))
+            mfu = f"{env_metrics['mfu']:.2%}" if 0 < peak < float("inf") else "N/A"
+            fields.append(f"MFU: {mfu}")
+
+        throughput = env_metrics.get("tokens_per_second(M)")
+        if throughput is not None:
+            fields.append(f"throughput: {throughput * 1e6:,.0f} tok/s")
+
+        for key, label in (
+            ("max_memory_allocated(GB)", "peak_allocated"),
+            ("max_memory_reserved(GB)", "peak_reserved"),
+        ):
+            value = env_metrics.get(key)
+            if value is not None:
+                fields.append(f"{label}: {value:.2f} GiB")
+
+        self.data_loader_tqdm.set_postfix_str(", ".join(fields), refresh=False)
         self.data_loader_tqdm.update()

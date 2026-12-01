@@ -73,6 +73,22 @@ def test_b200_device_flops():
         assert get_device_flops() == 2382.0
 
 
+def test_950dt_device_peak_and_override(monkeypatch):
+    monkeypatch.delenv("VEOMNI_DEVICE_BF16_TFLOPS", raising=False)
+    with patch("veomni.utils.count_flops.get_device_name", return_value="Ascend950DT"):
+        assert get_device_flops() == 432.0
+        monkeypatch.setenv("VEOMNI_DEVICE_BF16_TFLOPS", "425.5")
+        assert get_device_flops() == 425.5
+        assert get_device_flops("P") == pytest.approx(0.4255)
+
+
+@pytest.mark.parametrize("override", ["0", "-1", "nan", "inf", "bad"])
+def test_invalid_device_peak_override(monkeypatch, override):
+    monkeypatch.setenv("VEOMNI_DEVICE_BF16_TFLOPS", override)
+    with pytest.raises(ValueError, match="VEOMNI_DEVICE_BF16_TFLOPS must be finite and positive"):
+        get_device_flops()
+
+
 def _minimax_h3_config():
     return SimpleNamespace(
         model_type="MiniMaxH3DiTModel",

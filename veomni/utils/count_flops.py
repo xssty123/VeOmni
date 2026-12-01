@@ -18,6 +18,7 @@ from transformers import PretrainedConfig
 from ..lora.config import LORA_MODULES_BY_MODEL_TYPE, VeOmniLoraConfig
 from . import logging
 from .device import get_device_name
+from .env import get_env
 
 
 logger = logging.get_logger(__name__)
@@ -32,6 +33,7 @@ def get_device_flops(unit="T"):
     for Blackwell it is the clock the deployed part actually runs at (`nvidia-smi
     --query-gpu=clocks.max.sm`), which is higher than the clock behind the datasheet.
     H20 and 910B are throughput-capped SKUs the formula does not describe.
+    VEOMNI_DEVICE_BF16_TFLOPS overrides the single-device peak in TFLOPS.
     """
 
     def unit_convert(number, level):
@@ -44,8 +46,19 @@ def get_device_flops(unit="T"):
             ptr += 1
         return number
 
+    override = get_env("VEOMNI_DEVICE_BF16_TFLOPS")
+    if override is not None:
+        error = "VEOMNI_DEVICE_BF16_TFLOPS must be finite and positive"
+        try:
+            peak = float(override)
+        except ValueError as exc:
+            raise ValueError(error) from exc
+        if not 0 < peak < float("inf"):
+            raise ValueError(error)
+        return unit_convert(peak * 1e12, unit)
+
     device_name = get_device_name()
-    flops = float("inf")  # INF flops for unkown gpu type
+    flops = float("inf")  # Unknown device peak.
     if "H100" in device_name or "H800" in device_name or "H200" in device_name:
         flops = 989e12
     elif "A100" in device_name or "A800" in device_name:
@@ -66,6 +79,8 @@ def get_device_flops(unit="T"):
         flops = 2500e12
     elif "B300" in device_name:
         flops = 2250e12
+    elif "950DT" in device_name:
+        flops = 432e12
     flops_unit = unit_convert(flops, unit)
     return flops_unit
 

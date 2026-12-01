@@ -489,3 +489,39 @@ def test_tqdm_callback_includes_efficiency_metrics_from_step_env_metrics():
         refresh=False,
     )
     cb.data_loader_tqdm.update.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("peak_metrics", "mfu_display"),
+    [
+        ({"flops_promised(T)": 432.0}, "42.50%"),
+        ({"flops_promised(T)": float("inf")}, "N/A"),
+        ({}, "N/A"),
+    ],
+)
+def test_tqdm_callback_formats_mfu_throughput_and_peak_memory(peak_metrics, mfu_display):
+    from unittest.mock import MagicMock
+
+    trainer = SimpleNamespace(
+        step_train_metrics={"training/total_loss": 1.25},
+        step_env_metrics={
+            "mfu": 0.425,
+            "training/mfu(%)": 42.5,
+            "training/tflops_per_gpu": 183.6,
+            "tokens_per_second(M)": 0.012345,
+            "max_memory_allocated(GB)": 12.25,
+            "max_memory_reserved(GB)": 14.5,
+            **peak_metrics,
+        },
+    )
+    cb = trace_callback_module.TqdmCallback(trainer)
+    cb.data_loader_tqdm = MagicMock()
+
+    cb.on_step_end(TrainerState(global_step=1))
+
+    cb.data_loader_tqdm.set_postfix_str.assert_called_once_with(
+        f"total_loss: 1.25, tflops_per_gpu: 183.60, MFU: {mfu_display}, "
+        "throughput: 12,345 tok/s, peak_allocated: 12.25 GiB, peak_reserved: 14.50 GiB",
+        refresh=False,
+    )
+    cb.data_loader_tqdm.update.assert_called_once()
