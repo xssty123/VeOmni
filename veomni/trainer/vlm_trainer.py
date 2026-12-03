@@ -112,6 +112,10 @@ class VLMMDataArguments(DataArguments):
 
 @dataclass
 class VLMMModelArguments(ModelArguments):
+    skip_video_dummy_forward: bool = field(
+        default=False,
+        metadata={"help": "Skip Qwen3.5-MoE's video dummy forward when the entire training dataset is video-free."},
+    )
     encoder_data_balance: Optional[bool] = field(
         default=False, metadata={"help": "Whether to balance encoder data for qwen3-vl model"}
     )
@@ -147,6 +151,12 @@ class VLMModelRuntime(VeOmniModelRuntime):
             ops_implementation=args.ops_implementation,
             config_kwargs=args.model_config,
         )
+        if args.skip_video_dummy_forward:
+            backbone = getattr(self.model, "model", None)
+            if not hasattr(backbone, "skip_video_dummy_forward"):
+                raise ValueError("skip_video_dummy_forward requires the VeOmni Qwen3.5-MoE VLM.")
+            backbone.skip_video_dummy_forward = True
+            logger.info_rank0("Skipping the video dummy forward for video-free training.")
         self.model_config = self.model.config
         self._validate_torch_compile()
 

@@ -21,7 +21,9 @@ full-attention text, linear-attention (GDN) text, and image+text.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import pytest
 import torch
 from transformers.models.qwen3_5_moe.configuration_qwen3_5_moe import (
     Qwen3_5MoeConfig,
@@ -195,6 +197,39 @@ def test_qwen3_5_moe_eager_matches_hf_image_and_text():
         fwd_kwargs=image,
         ours_fwd_kwargs={"cu_seq_lens_q": _empty_cu_seq_lens()},
     )
+
+
+@pytest.mark.parametrize("with_images", [False, True])
+def test_video_free_training_skips_one_dummy_forward(monkeypatch, with_images):
+    from veomni.models.transformers.qwen3_5_moe import modeling_qwen3_5_moe as modeling
+
+    config = _tiny_vl_config(layer_types=["full_attention"] * 3)
+    config.vision_config.patch_size = 16  # Match the production dummy input.
+    model = _build_vlm(config)
+    state = SimpleNamespace(fsdp_enabled=True, sp_enabled=False, ulysses_enabled=False)
+    monkeypatch.setattr(modeling, "get_parallel_state", lambda: state)
+    dummy = Mock(wraps=model.model.visual.dummy_forward)
+    monkeypatch.setattr(model.model.visual, "dummy_forward", dummy)
+    ids = torch.randint(3, 100, (2, 20))
+    batch = qwen_image_inputs(config, ids) if with_images else {"input_ids": ids, "labels": ids}
+
+    def run_step():
+        model.zero_grad(set_to_none=True)
+        loss = model(**batch, use_cache=False, cu_seq_lens_q=_empty_cu_seq_lens()).loss
+        loss.backward()
+        return loss.detach(), model.model.visual.patch_embed.proj.weight.grad.detach().clone()
+
+    baseline = run_step()
+    assert dummy.call_count == (1 if with_images else 2)
+    dummy.reset_mock()
+    model.model.skip_video_dummy_forward = True
+    optimized = run_step()
+    assert dummy.call_count == (0 if with_images else 1)
+    torch.testing.assert_close(optimized, baseline)
+
+    with pytest.raises(ValueError, match="Received video input"):
+        model(**batch, pixel_values_videos=torch.empty(1))
+    assert dummy.call_count == (0 if with_images else 1)
 
 
 def test_qwen3_5_moe_eager_matches_hf_aux_loss():

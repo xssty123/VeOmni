@@ -2075,6 +2075,7 @@ class Qwen3_5MoeTextModel(Qwen3_5MoePreTrainedModel):
 
 @auto_docstring
 class Qwen3_5MoeModel(Qwen3_5MoePreTrainedModel):
+    skip_video_dummy_forward = False
     base_model_prefix = "model"
     # Reference: fix gemma3 grad acc #37208
     accepts_loss_kwargs = False
@@ -2379,6 +2380,9 @@ class Qwen3_5MoeModel(Qwen3_5MoePreTrainedModel):
         if (input_ids is None) ^ (inputs_embeds is not None):
             raise ValueError("You must specify exactly one of input_ids or inputs_embeds")
 
+        if self.skip_video_dummy_forward and pixel_values_videos is not None:
+            raise ValueError("Received video input with skip_video_dummy_forward enabled. Disable it for video data.")
+
         if inputs_embeds is None:
             inputs_embeds = self.get_input_embeddings()(input_ids)
 
@@ -2512,7 +2516,7 @@ class Qwen3_5MoeModel(Qwen3_5MoePreTrainedModel):
 
                 video_mask = video_mask[:, rank_start:rank_end]
             # --- Patch.1 ---
-        elif get_parallel_state().fsdp_enabled:
+        elif not self.skip_video_dummy_forward and get_parallel_state().fsdp_enabled:
             # --- Patch.2: Dummy forward for video encoder to avoid FSDP hang ---
             # add dummy ViT forward to avoid FSDP reduce-scatter hang
             # when some ranks get None pixel_values_videos while others get valid pixel_values_videos
